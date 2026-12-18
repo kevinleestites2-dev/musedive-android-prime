@@ -3,7 +3,6 @@
 
 package gg.neighbor.musedive.a11y
 
-import android.accessibilityservice.AccessibilityButtonController
 import android.accessibilityservice.AccessibilityService
 import android.content.Intent
 import android.os.SystemClock
@@ -14,8 +13,8 @@ import gg.neighbor.musedive.talk.TalkActivity
 import gg.neighbor.musedive.talk.TalkTrigger
 
 /**
- * MuseDive's hands and eyes on Android. It only time-stamps events (for the settle wait) and answers the
- * accessibility button; reading and acting happen in [AccessibilityPhone] when a Muse command asks for it.
+ * MuseDive's hands and eyes on Android. It time-stamps events for the settle wait; reading and acting
+ * happen in [AccessibilityPhone] when a Muse command asks for it.
  */
 class PilotAccessibilityService : AccessibilityService() {
     val cursor = MuseCursor(this)
@@ -23,19 +22,12 @@ class PilotAccessibilityService : AccessibilityService() {
     @Volatile var lastEventMs: Long = 0
         private set
 
-    private val buttonCallback = object : AccessibilityButtonController.AccessibilityButtonCallback() {
-        override fun onClicked(controller: AccessibilityButtonController) {
-            TalkTrigger.press(this@PilotAccessibilityService)
-        }
-    }
-
     override fun onServiceConnected() {
         super.onServiceConnected()
         current = this
         companionFace?.stop()
         companionFace = MuseCompanion(this).also { it.start() }
         lastEventMs = SystemClock.uptimeMillis()
-        accessibilityButtonController.registerAccessibilityButtonCallback(buttonCallback)
         // Accessibility services are started by the system after a reboot and may start the link from the background.
         val prefs = museDive.prefs
         if (prefs.agreed.value && prefs.shouldRun && !MuseLinkService.running.value && !MuseLinkService.start(this, withMicrophone = false)) {
@@ -67,7 +59,6 @@ class PilotAccessibilityService : AccessibilityService() {
         companionFace?.stop()
         companionFace = null
         cursor.clear()
-        runCatching { accessibilityButtonController.unregisterAccessibilityButtonCallback(buttonCallback) }
         if (current === this) current = null
     }
 
