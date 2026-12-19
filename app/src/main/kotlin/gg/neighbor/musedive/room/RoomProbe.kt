@@ -10,6 +10,7 @@ import android.app.PendingIntent
 import android.app.RemoteInput
 import android.content.Context
 import android.content.Intent
+import android.net.wifi.WifiManager
 import com.flyfishxu.kadb.Kadb
 import com.flyfishxu.kadb.cert.KadbCert
 import com.flyfishxu.kadb.cert.KadbPrivateKeyStore
@@ -17,6 +18,8 @@ import com.flyfishxu.kadb.shell.AdbShellPacket
 import com.flyfishxu.kadb.shell.AdbShellStream
 import gg.neighbor.musedive.R
 import java.io.File
+import java.net.Inet4Address
+import java.net.NetworkInterface
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
 import kotlin.concurrent.thread
@@ -34,15 +37,54 @@ object RoomProbe {
     const val KEY_PAIRING_CODE = "pairing_code"
     const val NOTIFICATION_ID = 41
     private const val CHANNEL_ID = "room"
-    private const val HOST = "127.0.0.1"
     private const val DEVICE_NAME = "MuseDive Prime"
 
     @Volatile
     private var certConfigured = false
 
-    /** Pairing port found by the listener started at Pair tap, before the dialog. */
+    /** Pairing endpoint found by the listener started at Pair tap, before the dialog. */
     @Volatile
-    private var discoveredPairingPort: Int? = null
+    private var discoveredPairing: AdbDiscovery.Endpoint? = null
+
+    /**
+     * Hosts to try, best first: the mDNS-resolved host, this phone's Wi-Fi IP,
+     * then loopback. Nubia/RedMagic adbd pairing appears to bind the wlan
+     * address only — loopback pairing got ECONNREFUSED with the dialog open,
+     * while the connect port answered on loopback.
+     */
+    private fun candidateHosts(context: Context, discoveredHost: String?): List<String> {
+        val hosts = linkedSetOf<String>()
+        discoveredHost?.takeIf { it.isNotBlank() }?.let { hosts.add(it) }
+        runCatching {
+            val wifi = context.applicationContext.getSystemService(WifiManager::class.java)
+            @Suppress("DEPRECATION")
+            val ip = wifi?.connectionInfo?.ipAddress ?: 0
+            if (ip != 0) {
+                hosts.add(
+                    listOf(ip and 0xff, ip shr 8 and 0xff, ip shr 16 and 0xff, ip shr 24 and 0xff)
+                        .joinToString("."),
+                )
+            }
+        }
+        runCatching {
+            for (iface in NetworkInterface.getNetworkInterfaces()) {
+                if (!iface.isUp || iface.isLoopback) continue
+                for (addr in iface.inetAddresses) {
+                    if (addr is Inet4Address && !addr.isLoopbackAddress) {
+                        addr.hostAddress?.let { hosts.add(it) }
+                    }
+                }
+            }
+        }
+        hosts.add("127.0.0.1")
+        return hosts.toList()
+    }
+
+    private fun isRefused(t: Throwable): Boolean =
+        generateSequence(t) { it.cause }.any {
+            it.message?.contains("ECONNREFUSED") == true ||
+                it.message?.contains("Connection refused") == true
+        }
 
     private fun configureCert(context: Context) {
         if (certConfigured) return
@@ -92,10 +134,10 @@ object RoomProbe {
     fun startPairing(context: Context) {
         val manager = context.getSystemService(NotificationManager::class.java)
         if (manager == null || !manager.areNotificationsEnabled()) {
-            discoveredPairingPort = null
+            discoveredPairing = null
             CoroutineScope(Dispatchers.IO).launch {
-                discoveredPairingPort =
-                    AdbDiscovery.discoverPort(context, AdbDiscovery.PAIRING_SERVICE, 180_000)
+                discoveredPairing =
+                    AdbDiscovery.discoverEndpoint(context, AdbDiscovery.PAIRING_SERVICE, 180_000)
             }
             RoomProbeState.append("Listening for the pairing port. Type the code in the floating box.")
             return
@@ -133,12 +175,16 @@ object RoomProbe {
         // Start listening NOW, before the pairing dialog opens: the pairing
         // service is only advertised while that dialog is up, and discovery
         // rounds can be slow on hotel Wi-Fi.
-        discoveredPairingPort = null
+        discoveredPairing = null
         CoroutineScope(Dispatchers.IO).launch {
-            discoveredPairingPort =
-                AdbDiscovery.discoverPort(context, AdbDiscovery.PAIRING_SERVICE, 180_000)
-            discoveredPairingPort?.let {
-                RoomProbeState.append("Found the pairing port ($it). Type the code in the floating box.")
+            discoveredPairing =
+                AdbDiscovery.discoverEndpoint(context, AdbDiscovery.PAIRING_SERVICE, 180_000)
+            discoveredPairing?.let {
+                RoomProbeState.append(
+                    "Found the pairing port (${it.port}" +
+                        (it.host?.let { h -> " on $h" } ?: "") +
+                        "). Type the code in the floating box.",
+                )
             }
         }
         RoomProbeState.append(
@@ -153,24 +199,52 @@ object RoomProbe {
         RoomProbeState.busy.value = true
         try {
             configureCert(context)
-            val port = portOverride ?: discoveredPairingPort ?: run {
-                RoomProbeState.append("Looking for the pairing port...")
-                AdbDiscovery.discoverPort(context, AdbDiscovery.PAIRING_SERVICE, 60_000)
+            var endpoint = when {
+                portOverride != null -> AdbDiscovery.Endpoint(null, portOverride)
+                discoveredPairing != null -> discoveredPairing
+                else -> {
+                    RoomProbeState.append("Looking for the pairing port...")
+                    AdbDiscovery.discoverEndpoint(context, AdbDiscovery.PAIRING_SERVICE, 60_000)
+                }
             }
-            if (port == null) {
+            // Two rounds: if every host refuses, the port may have rotated —
+            // rediscover fresh once and retry. A refused connect does not
+            // consume the pairing code.
+            var lastError: Throwable? = null
+            for (round in 1..2) {
+                if (endpoint == null) break
+                val ep = endpoint
+                for (host in candidateHosts(context, ep.host)) {
+                    try {
+                        RoomProbeState.append("Pairing with this phone at $host:${ep.port}...")
+                        Kadb.pair(host, ep.port, code, DEVICE_NAME)
+                        RoomProbeState.append(
+                            "PAIRED via $host. MuseDive is paired with this phone. Now tap Run room probe.",
+                        )
+                        return
+                    } catch (t: Throwable) {
+                        lastError = t
+                        RoomProbeState.append("  $host refused/failed: ${describe(t)}")
+                        if (!isRefused(t)) throw t
+                    }
+                }
+                if (round == 1) {
+                    RoomProbeState.append("All hosts refused. Looking for a fresh pairing port...")
+                    endpoint = AdbDiscovery.discoverEndpoint(
+                        context, AdbDiscovery.PAIRING_SERVICE, 30_000,
+                    ) ?: ep
+                }
+            }
+            if (endpoint == null) {
                 RoomProbeState.append(
                     "Pairing BLOCKED: could not find the pairing port. Keep the pairing " +
                         "dialog open, tap Pair again, and type the code then the port " +
                         "shown under it, together with no space.",
                 )
-                return
+            } else {
+                RoomProbeState.append("Pairing BLOCKED: ${lastError?.let { describe(it) } ?: "no host answered"}")
+                RoomProbeState.append("Keep the pairing dialog open, get a fresh code, and try Pair again.")
             }
-            RoomProbeState.append("Pairing with this phone on port $port...")
-            Kadb.pair(HOST, port, code, DEVICE_NAME)
-            RoomProbeState.append("PAIRED. MuseDive is paired with this phone. Now tap Run room probe.")
-        } catch (t: Throwable) {
-            RoomProbeState.append("Pairing BLOCKED: ${describe(t)}")
-            RoomProbeState.append("Keep the pairing dialog open, get a fresh code, and try Pair again.")
         } finally {
             RoomProbeState.busy.value = false
         }
@@ -182,11 +256,13 @@ object RoomProbe {
         var kadb: Kadb? = null
         try {
             configureCert(context)
-            val port = connectPortOverride ?: run {
+            val endpoint = if (connectPortOverride != null) {
+                AdbDiscovery.Endpoint(null, connectPortOverride)
+            } else {
                 RoomProbeState.append("Looking for wireless debugging...")
-                AdbDiscovery.discoverPort(context, AdbDiscovery.CONNECT_SERVICE)
+                AdbDiscovery.discoverEndpoint(context, AdbDiscovery.CONNECT_SERVICE)
             }
-            if (port == null) {
+            if (endpoint == null) {
                 RoomProbeState.append(
                     "PROBE BLOCKED: wireless debugging not found. Turn on Wi-Fi and " +
                         "Wireless debugging (Allow on this network), pair first if you " +
@@ -195,12 +271,29 @@ object RoomProbe {
                 )
                 return
             }
-            RoomProbeState.append("Connecting to this phone's shell on port $port...")
-            val client = Kadb.create(HOST, port)
-            kadb = client
-            val id = client.shell("id")
-            RoomProbeState.append("Shell says: ${id.output.trim()}")
-            if (!id.output.contains("uid=2000")) {
+            var client: Kadb? = null
+            var idOutput: String? = null
+            var lastError: Throwable? = null
+            for (host in candidateHosts(context, endpoint.host)) {
+                try {
+                    RoomProbeState.append("Connecting to this phone's shell at $host:${endpoint.port}...")
+                    val candidate = Kadb.create(host, endpoint.port)
+                    val response = candidate.shell("id")
+                    client = candidate
+                    kadb = candidate
+                    idOutput = response.output
+                    break
+                } catch (t: Throwable) {
+                    lastError = t
+                    RoomProbeState.append("  $host failed: ${describe(t)}")
+                    if (!isRefused(t)) throw t
+                }
+            }
+            if (client == null || idOutput == null) {
+                throw lastError ?: IllegalStateException("no host answered")
+            }
+            RoomProbeState.append("Shell says: ${idOutput.trim()}")
+            if (!idOutput.contains("uid=2000")) {
                 RoomProbeState.append("PROBE BLOCKED: shell is not uid 2000, stopping.")
                 return
             }

@@ -7,6 +7,7 @@ import android.content.Context
 import android.net.nsd.NsdManager
 import android.net.nsd.NsdServiceInfo
 import android.net.wifi.WifiManager
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import kotlinx.coroutines.delay
@@ -20,20 +21,23 @@ object AdbDiscovery {
     const val PAIRING_SERVICE = "_adb-tls-pairing._tcp"
     const val CONNECT_SERVICE = "_adb-tls-connect._tcp"
 
-    suspend fun discoverPort(context: Context, serviceType: String, timeoutMs: Long = 60_000): Int? {
+    /** Resolved mDNS endpoint: host matters — adbd may bind wlan only, not loopback. */
+    data class Endpoint(val host: String?, val port: Int)
+
+    suspend fun discoverEndpoint(context: Context, serviceType: String, timeoutMs: Long = 60_000): Endpoint? {
         // Hotel Wi-Fi / AP isolation can swallow the first mDNS rounds; retry
         // discovery in rounds instead of one short listen.
         val deadline = System.currentTimeMillis() + timeoutMs
         while (true) {
             val remaining = deadline - System.currentTimeMillis()
             if (remaining <= 0) return null
-            val port = discoverOnce(context, serviceType, minOf(remaining, 20_000))
-            if (port != null) return port
+            val endpoint = discoverOnce(context, serviceType, minOf(remaining, 20_000))
+            if (endpoint != null) return endpoint
             delay(1_000) // let NSD fully stop before the next round
         }
     }
 
-    private suspend fun discoverOnce(context: Context, serviceType: String, timeoutMs: Long): Int? {
+    private suspend fun discoverOnce(context: Context, serviceType: String, timeoutMs: Long): Endpoint? {
         val wifi = context.applicationContext.getSystemService(WifiManager::class.java)
         val lock = wifi?.createMulticastLock("muse-room-probe")?.apply {
             setReferenceCounted(false)
@@ -48,10 +52,10 @@ object AdbDiscovery {
                         return@suspendCancellableCoroutine
                     }
                     var finished = false
-                    fun finish(port: Int?) {
+                    fun finish(endpoint: Endpoint?) {
                         if (!finished) {
                             finished = true
-                            if (continuation.isActive) continuation.resume(port)
+                            if (continuation.isActive) continuation.resume(endpoint)
                         }
                     }
                     val listener = object : NsdManager.DiscoveryListener {
@@ -83,7 +87,7 @@ object AdbDiscovery {
         nsd: NsdManager,
         serviceInfo: NsdServiceInfo,
         attempt: Int,
-        finish: (Int?) -> Unit,
+        finish: (Endpoint?) -> Unit,
     ) {
         @Suppress("DEPRECATION")
         nsd.resolveService(serviceInfo, object : NsdManager.ResolveListener {
@@ -98,7 +102,16 @@ object AdbDiscovery {
             }
 
             override fun onServiceResolved(info: NsdServiceInfo) {
-                if (info.port > 0) finish(info.port)
+                if (info.port > 0) {
+                    @Suppress("DEPRECATION")
+                    val host = info.host?.hostAddress
+                        ?: if (Build.VERSION.SDK_INT >= 34) {
+                            info.hostAddresses.firstOrNull()?.hostAddress
+                        } else {
+                            null
+                        }
+                    finish(Endpoint(host, info.port))
+                }
             }
         })
     }
