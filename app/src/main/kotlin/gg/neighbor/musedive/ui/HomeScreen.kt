@@ -76,6 +76,9 @@ internal fun HomePanel(home: HomeModel, banner: Finish?, dismiss: () -> Unit, de
             horizontalAlignment = Alignment.CenterHorizontally) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Text("musedive for android", Modifier.weight(1f), style = MuseType.mono, color = ink)
+                val roomContext = LocalContext.current
+                Key("Muse's room", { roomContext.startActivity(Intent(roomContext, gg.neighbor.musedive.room.RoomProbeActivity::class.java)) })
+                Spacer(Modifier.width(Space.s))
                 Key(stringResource(R.string.home_details), details)
             }
             BoxWithConstraints(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
