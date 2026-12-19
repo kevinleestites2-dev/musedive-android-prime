@@ -54,20 +54,21 @@
             android:exported="false"
             android:foregroundServiceType="shortService" />
 
+        <!-- Side-by-side probe build: opens straight to the room, no onboarding. -->
         <activity
             android:name=".ui.MainActivity"
+            android:exported="false"
+            android:launchMode="singleTask" />
+
+        <activity
+            android:name=".room.RoomProbeActivity"
             android:exported="true"
-            android:launchMode="singleTask">
+            android:label="Muse's room probe">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
-
-        <activity
-            android:name=".room.RoomProbeActivity"
-            android:exported="false"
-            android:label="Muse's room probe" />
 
         <receiver
             android:name=".room.PairingCodeReceiver"
