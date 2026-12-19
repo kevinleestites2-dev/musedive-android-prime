@@ -4,6 +4,7 @@
 package gg.neighbor.musedive.room
 
 import android.content.Intent
+import android.net.Uri
 import android.os.Bundle
 import android.provider.Settings
 import androidx.activity.ComponentActivity
@@ -47,6 +48,7 @@ class RoomProbeActivity : ComponentActivity() {
                 val log by RoomProbeState.log.collectAsState()
                 val busy by RoomProbeState.busy.collectAsState()
                 var connectPort by remember { mutableStateOf("") }
+                var pairingInput by remember { mutableStateOf("") }
                 Column(
                     Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(20.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -67,14 +69,61 @@ class RoomProbeActivity : ComponentActivity() {
                         modifier = Modifier.fillMaxWidth(),
                     ) { Text("1. Open Developer options (wireless debugging)") }
                     Button(
-                        onClick = { RoomProbe.startPairing(this@RoomProbeActivity) },
+                        onClick = {
+                            val activity = this@RoomProbeActivity
+                            if (PairingOverlay.canShow(activity)) {
+                                RoomProbe.startPairing(activity)
+                                PairingOverlay.show(activity)
+                                runCatching {
+                                    activity.startActivity(
+                                        Intent(Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS),
+                                    )
+                                }
+                            } else {
+                                RoomProbeState.append(
+                                    "One toggle first, once: turn ON \"Allow display over other apps\" " +
+                                        "for Muse Room, come back, tap Pair again. That lets the code " +
+                                        "box float over the pairing dialog — no notification drawer.",
+                                )
+                                runCatching {
+                                    activity.startActivity(
+                                        Intent(
+                                            Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                                            Uri.parse("package:" + activity.packageName),
+                                        ),
+                                    )
+                                }
+                            }
+                        },
                         enabled = !busy,
                         modifier = Modifier.fillMaxWidth(),
                     ) { Text("2. Pair Muse's room") }
                     Text(
-                        "After tapping Pair: go to Wireless debugging, tap \"Pair device with pairing code\", " +
-                            "pull down notifications, and type the code then the port under it, together, into the notification.",
+                        "Tapping Pair opens Developer options with a code box floating at the bottom. " +
+                            "Wireless debugging > \"Pair device with pairing code\", then type the code " +
+                            "then the port under it, together, into the floating box. No drawer.",
                     )
+                    OutlinedTextField(
+                        value = pairingInput,
+                        onValueChange = { pairingInput = it.filter { c -> c.isDigit() || c == ' ' || c == ':' || c == '.' } },
+                        label = { Text("Code then port (in-app box, backup)") },
+                        modifier = Modifier.fillMaxWidth(),
+                        singleLine = true,
+                    )
+                    Button(
+                        onClick = {
+                            val (code, port) = RoomProbe.parseCodeAndPort(pairingInput)
+                            if (code == null) {
+                                RoomProbeState.append("Pairing: type the 6-digit code then the port, together.")
+                            } else {
+                                CoroutineScope(Dispatchers.IO).launch {
+                                    RoomProbe.pair(this@RoomProbeActivity, code, port)
+                                }
+                            }
+                        },
+                        enabled = !busy,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) { Text("Pair with the code in this box") }
                     OutlinedTextField(
                         value = connectPort,
                         onValueChange = { connectPort = it.filter { c -> c.isDigit() } },

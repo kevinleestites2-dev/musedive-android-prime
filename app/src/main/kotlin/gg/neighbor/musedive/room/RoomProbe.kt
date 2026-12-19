@@ -70,14 +70,34 @@ object RoomProbe {
         }
     }
 
-    /** Posts the notification Kevin types the pairing code into. */
+    /**
+     * Reads code and port from typed input: code alone, code and port
+     * spaced, IP:port style, or code+port run together (first 6 = code).
+     */
+    fun parseCodeAndPort(input: String): Pair<String?, Int?> {
+        val numbers = Regex("\\d+").findAll(input).map { it.value }.toList()
+        val joined = numbers.firstOrNull { it.length in 10..11 }
+        val code = numbers.lastOrNull { it.length == 6 } ?: joined?.take(6)
+        val port = numbers.firstOrNull { it.length in 4..5 }?.toIntOrNull()
+            ?: joined?.drop(6)?.toIntOrNull()
+        return code to port
+    }
+
+    /**
+     * Starts listening for the pairing port and posts the notification as a
+     * backup. The main way in is the floating code box (PairingOverlay) —
+     * the notification drawer does not act right on Kevin's phone, so a
+     * notifications-off state must never block pairing.
+     */
     fun startPairing(context: Context) {
         val manager = context.getSystemService(NotificationManager::class.java)
         if (manager == null || !manager.areNotificationsEnabled()) {
-            RoomProbeState.append(
-                "Pairing needs notifications on for MuseDive, so the code box can appear. " +
-                    "Turn notifications on, then tap Pair again.",
-            )
+            discoveredPairingPort = null
+            CoroutineScope(Dispatchers.IO).launch {
+                discoveredPairingPort =
+                    AdbDiscovery.discoverPort(context, AdbDiscovery.PAIRING_SERVICE, 180_000)
+            }
+            RoomProbeState.append("Listening for the pairing port. Type the code in the floating box.")
             return
         }
         manager.createNotificationChannel(
@@ -118,13 +138,13 @@ object RoomProbe {
             discoveredPairingPort =
                 AdbDiscovery.discoverPort(context, AdbDiscovery.PAIRING_SERVICE, 180_000)
             discoveredPairingPort?.let {
-                RoomProbeState.append("Found the pairing port ($it). Type the code in the notification.")
+                RoomProbeState.append("Found the pairing port ($it). Type the code in the floating box.")
             }
         }
         RoomProbeState.append(
-            "Pairing notification posted, listening for the pairing port. Now: " +
-                "Wireless debugging > Pair device with pairing code, pull down " +
-                "notifications, type the code then the port under it, together.",
+            "Listening for the pairing port. Now: Wireless debugging > " +
+                "\"Pair device with pairing code\", type the code then the port " +
+                "under it, together, into the floating box at the bottom.",
         )
     }
 
