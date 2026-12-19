@@ -73,6 +73,10 @@ dependencies {
             version { strictly("1.87") }
             because("align BouncyCastle with bcprov 1.87")
         }
+        implementation("org.bouncycastle:bcpg-jdk18on:1.87") {
+            version { strictly("1.87") }
+            because("align BouncyCastle with bcprov 1.87")
+        }
     }
     implementation(platform(libs.androidx.compose.bom))
     implementation(libs.androidx.compose.material3)
