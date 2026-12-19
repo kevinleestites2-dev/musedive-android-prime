@@ -27,8 +27,11 @@ class PairingCodeReceiver : BroadcastReceiver() {
             return
         }
         val numbers = Regex("\\d+").findAll(reply).map { it.value }.toList()
-        val code = numbers.lastOrNull { it.length == 6 }
+        // Kevin typed code+port run together ("9364926469"): first 6 = code, rest = port.
+        val joined = numbers.firstOrNull { it.length in 10..11 }
+        val code = numbers.lastOrNull { it.length == 6 } ?: joined?.take(6)
         val port = numbers.firstOrNull { it.length in 4..5 }?.toIntOrNull()
+            ?: joined?.drop(6)?.toIntOrNull()
         if (code == null) {
             RoomProbeState.append("Pairing: could not read a 6-digit code from \"$reply\".")
             return
