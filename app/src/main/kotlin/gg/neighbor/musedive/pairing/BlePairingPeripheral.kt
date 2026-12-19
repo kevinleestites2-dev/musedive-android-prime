@@ -59,6 +59,7 @@ class BlePairingPeripheral(private val context: Context, sdkToken: String) {
     private var server: BluetoothGattServer? = null
     private var tx: BluetoothGattCharacteristic? = null
     private var device: BluetoothDevice? = null
+    private var savedAdapterName: String? = null
     private var mtu = DEFAULT_MTU
     private val queue = ArrayDeque<ByteArray>()
     private var sending = false
@@ -85,7 +86,14 @@ class BlePairingPeripheral(private val context: Context, sdkToken: String) {
             .setConnectable(true)
             .setTimeout(0)
             .build()
-        val data = AdvertiseData.Builder().addServiceUuid(ParcelUuid(UUID.fromString(MuseBleConstants.SERVICE_UUID))).build()
+        // Muse's scanner matches the MuseGadget- name and the Link manufacturer flag
+        // (meta/muse-gadget-sdk ble_server.c); without both, the scan finds nothing.
+        savedAdapterName = adapter.name
+        runCatching { adapter.name = GADGET_NAME }
+        val data = AdvertiseData.Builder()
+            .addServiceUuid(ParcelUuid(UUID.fromString(MuseBleConstants.SERVICE_UUID)))
+            .addManufacturerData(LINK_COMPANY_ID, byteArrayOf(LINK_ADV_BLE_GADGET))
+            .build()
         val name = adapter.name.orEmpty()
         val response = AdvertiseData.Builder().setIncludeDeviceName(name.toByteArray().size <= MAX_NAME_BYTES).build()
         advertiser.startAdvertising(settings, data, response, advertising)
@@ -98,6 +106,8 @@ class BlePairingPeripheral(private val context: Context, sdkToken: String) {
 
     fun stop(final: State = State.Idle) {
         runCatching { manager?.adapter?.bluetoothLeAdvertiser?.stopAdvertising(advertising) }
+        savedAdapterName?.let { old -> runCatching { manager?.adapter?.name = old } }
+        savedAdapterName = null
         runCatching { server?.close() }
         server = null
         if (state.value !is State.Paired) state.value = final
@@ -236,6 +246,9 @@ class BlePairingPeripheral(private val context: Context, sdkToken: String) {
         /** A legacy scan response holds 31 bytes; the name field takes 2 of them. */
         const val MAX_NAME_BYTES = 29
         const val TIMEOUT_MS = 10 * 60 * 1000L
+        const val GADGET_NAME = "MuseGadget-Prime"
+        const val LINK_COMPANY_ID = 0xFFFF
+        const val LINK_ADV_BLE_GADGET: Byte = 0x02
         /** Lets the last notification reach the Muse app before the server closes. */
         const val LINGER_MS = 3_000L
     }
