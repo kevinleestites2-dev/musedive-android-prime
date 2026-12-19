@@ -64,6 +64,15 @@ dependencies {
             version { strictly("1.17.0") }
             because("core 1.18 requires compileSdk 37")
         }
+        // Kadb brings bcutil 1.83, whose classes duplicate bcprov 1.87.
+        implementation("org.bouncycastle:bcutil-jdk18on:1.87") {
+            version { strictly("1.87") }
+            because("align BouncyCastle with bcprov 1.87")
+        }
+        implementation("org.bouncycastle:bcpkix-jdk18on:1.87") {
+            version { strictly("1.87") }
+            because("align BouncyCastle with bcprov 1.87")
+        }
     }
     implementation(platform(libs.androidx.compose.bom))
     implementation(libs.androidx.compose.material3)
