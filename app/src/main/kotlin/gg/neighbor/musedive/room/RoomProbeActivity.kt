@@ -39,6 +39,9 @@ import kotlinx.coroutines.launch
 class RoomProbeActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        if (android.os.Build.VERSION.SDK_INT >= 33) {
+            requestPermissions(arrayOf(android.Manifest.permission.POST_NOTIFICATIONS), 7)
+        }
         setContent {
             MaterialTheme {
                 val log by RoomProbeState.log.collectAsState()
