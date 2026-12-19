@@ -53,6 +53,18 @@ dependencies {
     implementation(libs.kotlinx.serialization.json)
     implementation(libs.okhttp)
     implementation(libs.kadb)
+    constraints {
+        // Kadb pulls core-ktx 1.18, which requires compileSdk 37; pin to the
+        // newest line that still compiles against android-36.
+        implementation("androidx.core:core-ktx:1.17.0") {
+            version { strictly("1.17.0") }
+            because("core-ktx 1.18 requires compileSdk 37")
+        }
+        implementation("androidx.core:core:1.17.0") {
+            version { strictly("1.17.0") }
+            because("core 1.18 requires compileSdk 37")
+        }
+    }
     implementation(platform(libs.androidx.compose.bom))
     implementation(libs.androidx.compose.material3)
     implementation(libs.androidx.activity.compose)
