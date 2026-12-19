@@ -4,6 +4,8 @@
 
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
+    <uses-permission android:name="android.permission.CHANGE_WIFI_MULTICAST_STATE" />
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
@@ -61,6 +63,15 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+
+        <activity
+            android:name=".room.RoomProbeActivity"
+            android:exported="false"
+            android:label="Muse's room probe" />
+
+        <receiver
+            android:name=".room.PairingCodeReceiver"
+            android:exported="false" />
 
         <!-- Starts a spoken turn from a notification, the talk button or after a reboot, then closes at once.
              Not exported: other apps must not start a recording or wake a link the owner quit. -->
