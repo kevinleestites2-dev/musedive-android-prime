@@ -11,6 +11,8 @@ dependencyResolutionManagement {
     repositories {
         google()
         mavenCentral()
+        // Kadb's spake2-java transitive is published only on JitPack.
+        maven { url = uri("https://jitpack.io") }
     }
 }
 
