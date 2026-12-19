@@ -8,3 +8,8 @@ This product includes software translated from the Muse Gadget SDK
 Copyright (c) Meta Platforms, Inc. and affiliates,
 licensed under the Apache License, Version 2.0.
 The translation follows MuseDive for iPhone's Swift port of the same SDK.
+
+
+Muse's room probe uses Kadb (com.flyfishxu:kadb), Apache License 2.0,
+https://github.com/DWorkS/Kadb — in-app wireless-ADB client for pairing
+MuseDive Prime with the phone's own wireless debugging.
