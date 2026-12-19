@@ -7,6 +7,9 @@ import android.content.Context
 import android.net.nsd.NsdManager
 import android.net.nsd.NsdServiceInfo
 import android.net.wifi.WifiManager
+import android.os.Handler
+import android.os.Looper
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.coroutines.resume
@@ -17,7 +20,20 @@ object AdbDiscovery {
     const val PAIRING_SERVICE = "_adb-tls-pairing._tcp"
     const val CONNECT_SERVICE = "_adb-tls-connect._tcp"
 
-    suspend fun discoverPort(context: Context, serviceType: String, timeoutMs: Long = 12_000): Int? {
+    suspend fun discoverPort(context: Context, serviceType: String, timeoutMs: Long = 60_000): Int? {
+        // Hotel Wi-Fi / AP isolation can swallow the first mDNS rounds; retry
+        // discovery in rounds instead of one short listen.
+        val deadline = System.currentTimeMillis() + timeoutMs
+        while (true) {
+            val remaining = deadline - System.currentTimeMillis()
+            if (remaining <= 0) return null
+            val port = discoverOnce(context, serviceType, minOf(remaining, 20_000))
+            if (port != null) return port
+            delay(1_000) // let NSD fully stop before the next round
+        }
+    }
+
+    private suspend fun discoverOnce(context: Context, serviceType: String, timeoutMs: Long): Int? {
         val wifi = context.applicationContext.getSystemService(WifiManager::class.java)
         val lock = wifi?.createMulticastLock("muse-room-probe")?.apply {
             setReferenceCounted(false)
@@ -45,13 +61,7 @@ object AdbDiscovery {
                         override fun onStopDiscoveryFailed(serviceType: String, errorCode: Int) = Unit
                         override fun onServiceLost(serviceInfo: NsdServiceInfo) = Unit
                         override fun onServiceFound(serviceInfo: NsdServiceInfo) {
-                            @Suppress("DEPRECATION")
-                            nsd.resolveService(serviceInfo, object : NsdManager.ResolveListener {
-                                override fun onResolveFailed(info: NsdServiceInfo, errorCode: Int) = Unit
-                                override fun onServiceResolved(info: NsdServiceInfo) {
-                                    if (info.port > 0) finish(info.port)
-                                }
-                            })
+                            resolveWithRetry(nsd, serviceInfo, 0, ::finish)
                         }
                     }
                     continuation.invokeOnCancellation {
@@ -67,5 +77,29 @@ object AdbDiscovery {
         } finally {
             runCatching { if (lock?.isHeld == true) lock.release() }
         }
+    }
+
+    private fun resolveWithRetry(
+        nsd: NsdManager,
+        serviceInfo: NsdServiceInfo,
+        attempt: Int,
+        finish: (Int?) -> Unit,
+    ) {
+        @Suppress("DEPRECATION")
+        nsd.resolveService(serviceInfo, object : NsdManager.ResolveListener {
+            override fun onResolveFailed(info: NsdServiceInfo, errorCode: Int) {
+                // Resolve fails transiently (already-active, timeout); retry.
+                if (attempt < 5) {
+                    Handler(Looper.getMainLooper()).postDelayed(
+                        { resolveWithRetry(nsd, serviceInfo, attempt + 1, finish) },
+                        700,
+                    )
+                }
+            }
+
+            override fun onServiceResolved(info: NsdServiceInfo) {
+                if (info.port > 0) finish(info.port)
+            }
+        })
     }
 }

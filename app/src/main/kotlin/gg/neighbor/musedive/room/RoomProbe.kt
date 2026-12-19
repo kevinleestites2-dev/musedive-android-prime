@@ -20,6 +20,9 @@ import java.io.File
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
 import kotlin.concurrent.thread
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 
 /**
  * Muse's room probe: Prime pairs with the phone's own wireless debugging,
@@ -36,6 +39,10 @@ object RoomProbe {
 
     @Volatile
     private var certConfigured = false
+
+    /** Pairing port found by the listener started at Pair tap, before the dialog. */
+    @Volatile
+    private var discoveredPairingPort: Int? = null
 
     private fun configureCert(context: Context) {
         if (certConfigured) return
@@ -77,7 +84,7 @@ object RoomProbe {
             NotificationChannel(CHANNEL_ID, "Muse's room", NotificationManager.IMPORTANCE_HIGH),
         )
         val remoteInput = RemoteInput.Builder(KEY_PAIRING_CODE)
-            .setLabel("6-digit pairing code")
+            .setLabel("Code then port")
             .build()
         val replyIntent = PendingIntent.getBroadcast(
             context,
@@ -91,20 +98,33 @@ object RoomProbe {
         val notification = Notification.Builder(context, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_talk)
             .setContentTitle("Pair Muse's room")
-            .setContentText("Type the 6-digit code from Wireless debugging")
+            .setContentText("Type the code, then the port under it")
             .setStyle(
                 Notification.BigTextStyle().bigText(
                     "In Settings > Developer options > Wireless debugging, tap " +
-                        "\"Pair device with pairing code\", then type the 6-digit code here.",
+                        "\"Pair device with pairing code\". Type the code first, " +
+                        "then the port shown under it, all together with no space.",
                 ),
             )
             .setOngoing(true)
             .addAction(action)
             .build()
         manager.notify(NOTIFICATION_ID, notification)
+        // Start listening NOW, before the pairing dialog opens: the pairing
+        // service is only advertised while that dialog is up, and discovery
+        // rounds can be slow on hotel Wi-Fi.
+        discoveredPairingPort = null
+        CoroutineScope(Dispatchers.IO).launch {
+            discoveredPairingPort =
+                AdbDiscovery.discoverPort(context, AdbDiscovery.PAIRING_SERVICE, 180_000)
+            discoveredPairingPort?.let {
+                RoomProbeState.append("Found the pairing port ($it). Type the code in the notification.")
+            }
+        }
         RoomProbeState.append(
-            "Pairing notification posted. Now: Wireless debugging > Pair device with " +
-                "pairing code, pull down notifications, type the 6 digits into MuseDive's box.",
+            "Pairing notification posted, listening for the pairing port. Now: " +
+                "Wireless debugging > Pair device with pairing code, pull down " +
+                "notifications, type the code then the port under it, together.",
         )
     }
 
@@ -113,15 +133,15 @@ object RoomProbe {
         RoomProbeState.busy.value = true
         try {
             configureCert(context)
-            val port = portOverride ?: run {
+            val port = portOverride ?: discoveredPairingPort ?: run {
                 RoomProbeState.append("Looking for the pairing port...")
-                AdbDiscovery.discoverPort(context, AdbDiscovery.PAIRING_SERVICE)
+                AdbDiscovery.discoverPort(context, AdbDiscovery.PAIRING_SERVICE, 60_000)
             }
             if (port == null) {
                 RoomProbeState.append(
                     "Pairing BLOCKED: could not find the pairing port. Keep the pairing " +
-                        "dialog open and type the code as \"port code\" (the port is shown " +
-                        "under the code in Settings), or try Pair again.",
+                        "dialog open, tap Pair again, and type the code then the port " +
+                        "shown under it, together with no space.",
                 )
                 return
             }

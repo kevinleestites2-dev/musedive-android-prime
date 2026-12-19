@@ -73,7 +73,7 @@ class RoomProbeActivity : ComponentActivity() {
                     ) { Text("2. Pair Muse's room") }
                     Text(
                         "After tapping Pair: go to Wireless debugging, tap \"Pair device with pairing code\", " +
-                            "pull down notifications, and type the 6-digit code into MuseDive's notification.",
+                            "pull down notifications, and type the code then the port under it, together, into the notification.",
                     )
                     OutlinedTextField(
                         value = connectPort,
