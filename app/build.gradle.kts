@@ -40,6 +40,18 @@ android {
         buildConfig = true
     }
 
+    packaging {
+        resources {
+            // BouncyCastle jars each ship the same license files.
+            excludes += setOf(
+                "META-INF/LICENSE.md",
+                "META-INF/LICENSE",
+                "META-INF/NOTICE.md",
+                "META-INF/NOTICE",
+            )
+        }
+    }
+
     testOptions {
         // Robolectric screenshot tests need the merged resources.
         unitTests.isIncludeAndroidResources = true
