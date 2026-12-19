@@ -8,7 +8,9 @@ android {
     compileSdk = 36
 
     defaultConfig {
-        applicationId = "gg.neighbor.musedive"
+        // Side-by-side probe: separate package so it installs next to the
+        // working MuseDive (different signing key) with no uninstall/re-pair.
+        applicationId = "gg.neighbor.musedive.roomprobe"
         // 26: notification channels, startForegroundService and continued gestures (DESIGN.md "SDK levels").
         minSdk = 26
         targetSdk = 36
