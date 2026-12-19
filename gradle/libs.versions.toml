@@ -15,7 +15,8 @@ androidxTestJunit = "1.3.0"
 junit4 = "4.13.2"
 robolectric = "4.18.1"
 roborazzi = "1.82.0"
-kadb = "2.1.5"
+# 2.1.2+ require compileSdk 37; 2.1.1 is the last android-36 line.
+kadb = "2.1.1"
 
 [libraries]
 kotlinx-coroutines-core = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-core", version.ref = "coroutines" }
